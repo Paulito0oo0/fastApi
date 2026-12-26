@@ -1,54 +1,54 @@
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Depends
+from sqlmodel import SQLModel, Field, Session, select
+from database import crear_tablas, obtener_sesion
 
 app = FastAPI (title= "Api de taller")
-ordenes = [
-    {"id": 1, "equipo": "iPhone 12", "estado": "en_reparacion", "costo": 1500},
-    {"id": 2, "equipo": "Samsung A54", "estado": "listo", "costo": 950},
-    {"id": 3, "equipo": "Motorola G54", "estado": "en_reparacion", "costo": 700},
-]
 
-@app.get("/ordenes")
-def listar_ordenes(estado: str | None = None):
-    if estado is None:
-        return {"total": len(ordenes), "datos":ordenes}
+class Orden(SQLModel, table=True): 
+    id: int | None =Field(default=None, primary_key=True)
+    equipo: str= Field(min_length=3)
+    costo: float= Field(gt=0)
+    estado: str= "recibido"
 
-    filtradas = []
-    for orden in ordenes:
-        if orden["estado"] == estado:
-            filtradas.append(orden)
+class NuevaOrden(SQLModel):
+    equipo: str= Field(min_length=3)
+    costo: float= Field(gt=0)
+    estado: str= "recibido"
 
-    return{"total": len(filtradas), "datos": filtradas}
+crear_tablas()
 
-@app.get("/ordenes/{orden_id}")
-def ver_orden (orden_id: int):
-    for orden in ordenes:
-        if orden["id"]== orden_id:
-            return orden
-
-    raise HTTPException(status_code=404, detail="Orden no encontrada")
-
-@app.get("/buscar")
-def buscar_nom(texto: str):
-    busc = []  
-    for orden in ordenes:
-        if texto.lower() in orden["equipo"].lower():
-            busc.append(orden)
-    return {"total": len(busc), "datos": busc}
-
-class NuevaOrden(BaseModel):
-    equipo: str = Field(min_length=3)
-    costo: float = Field(gt= 0)
-    estado: str ="recibido"
-
-@app.post("/orden, status_code=201")
-def crear_orden(datos: NuevaOrden):
-    nueva ={
-        "id": len(ordenes) + 1,
-        "equipo": datos.equipo,
-        "estado": datos.estado,
-        "costo": datos.costo,
-    }
-
-    ordenes.append(nueva)
+@app.post("/ordenes",response_model=Orden, status_code=201)
+def crear_orden(datos: NuevaOrden, session: Session = Depends(obtener_sesion)):
+    nueva= Orden(equipo=datos.equipo, costo= datos.costo, estado=datos.estado)
+    session.add(nueva)
+    session.commit()
+    session.refresh(nueva)
     return nueva
+
+@app.get("/ordenes", response_model=list[Orden])
+def listar_ordenes(
+    estado:str | None = None,
+    session: Session = Depends(obtener_sesion),
+):
+
+    consulta= select(Orden)
+    if estado is not None: 
+        consulta = consulta.where(Orden.estado == estado)
+    return session.exec(consulta).all()
+
+@app.get("/ordenes/{ordenes_id}", response_model=Orden)
+def ver_orden(orden_id: int, session: Session= Depends(obtener_sesion)):
+    orden = session.get(Orden, orden_id)
+    if orden is None: 
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+    return orden
+
+@app.delete("/ordenes/{ordenes_id}", response_model=Orden)
+def eliminar(orden_id : int, session: Session= Depends(obtener_sesion)):
+    orden = session.get(Orden, orden_id)
+    if orden is None: 
+        raise HTTPException(status_code=404, detail="Orden no encontrada") 
+    
+    session.delete(orden)
+    session.commit()
+    return {"mensaje": f"Orden {orden_id} eliminada"}
